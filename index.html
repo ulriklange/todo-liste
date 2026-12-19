@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<title>Todo-lister</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#14181c;--card:#1d2329;--text:#e8edf1;--muted:#9aa7b2;--line:#2b343c;--accent:#4fd1a5;--accent-soft:#2b343c;--danger:#ff8a80;--on:#0b1f18;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+:root[data-theme="light"]{--bg:#f6f5f1;--card:#fff;--text:#1f2328;--muted:#5b6470;--line:#e5e2da;--accent:#2f7d5b;--accent-soft:#dcefe5;--danger:#b4382f;--on:#fff;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.6rem;margin:8px 0 16px}
+.row{display:flex;gap:8px}
+input[type=text]{flex:1;min-width:0;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text);font:inherit}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:12px 16px;background:var(--accent);color:var(--on);font-weight:600}
+button.ghost{background:transparent;color:var(--muted);padding:8px 10px;font-weight:400}
+button.danger{background:transparent;color:var(--danger);padding:8px 10px;font-weight:400}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px 16px;margin-top:12px}
+.list-card{cursor:pointer}.list-card:hover{border-color:var(--accent)}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.name{font-weight:600;overflow-wrap:anywhere}
+.meta{color:var(--muted);font-size:.9rem}
+.tb{display:flex;justify-content:space-between;align-items:center}
+.item{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.item input{width:22px;height:22px;accent-color:var(--accent);flex:none}
+.item span{flex:1;overflow-wrap:anywhere}
+.item.done span{text-decoration:line-through;color:var(--muted)}
+.empty{color:var(--muted);text-align:center;padding:28px 8px}
+.head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.big{font-size:2rem;font-weight:700}.ring{display:inline-flex;flex:none}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import {getFirestore,initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,doc,setDoc,deleteDoc,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {firebaseConfig} from './firebase-config.js';
+
+const CK='todo-kode',TK='todo-tema';
+let lists=[],current=null,msg='Henter…',showShare=false,confirmDel=false,drawnFor,unsub=null,code=null;
+let theme=null;try{theme=localStorage.getItem(TK);}catch(e){}
+if(theme!=='light'&&theme!=='dark')theme=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';
+document.documentElement.setAttribute('data-theme',theme);
+
+const readCode=s=>{const m=String(s).trim().match(/([a-z0-9]{16,64})$/);return m?m[1]:null;};
+const newCode=()=>{const a=new Uint8Array(20);crypto.getRandomValues(a);return Array.from(a,b=>'abcdefghijkmnpqrstuvwxyz23456789'[b%32]).join('');};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+try{const h=readCode(location.hash.slice(1));if(h){localStorage.setItem(CK,h);history.replaceState(null,'',location.pathname+location.search);}code=localStorage.getItem(CK);}catch(e){}
+if(code&&!readCode(code))code=null;
+
+const app=initializeApp(firebaseConfig);
+let db;try{db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});}catch(e){db=getFirestore(app);}
+
+const mk=(id,d)=>({id,name:String(d.name||''),created:Number(d.created)||0,items:(Array.isArray(d.items)?d.items:[]).filter(x=>x&&typeof x.text==='string').map(x=>({id:String(x.id||uid()),text:x.text,done:!!x.done}))});
+const ref=id=>doc(db,'families',code,'lists',id);
+const fail=()=>{msg='Kunne ikke gemme';render();};
+const put=l=>setDoc(ref(l.id),{name:l.name,items:l.items,created:l.created}).catch(fail);
+function start(){
+  if(unsub)unsub();
+  unsub=onSnapshot(collection(db,'families',code,'lists'),s=>{
+    lists=s.docs.map(d=>mk(d.id,d.data())).sort((a,b)=>b.created-a.created);
+    msg=s.metadata.fromCache?'Offline eller henter…':'Synkroniseret';render();
+  },()=>{msg='Ingen forbindelse eller adgang';render();});
+}
+function setCode(c){code=c;try{localStorage.setItem(CK,c);}catch(e){}msg='Henter…';start();render();}
+function toggleTheme(){theme=theme==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',theme);try{localStorage.setItem(TK,theme);}catch(e){}render();}
+
+function el(tag,attrs,kids){const e=document.createElement(tag);for(const k in (attrs||{})){const v=attrs[k];if(k==='text')e.textContent=v;else if(k==='class')e.className=v;else if(k.slice(0,2)==='on')e[k]=v;else e.setAttribute(k,v);}(kids||[]).forEach(c=>e.appendChild(c));return e;}
+function ring(p,s){const r=s/2-5,c=2*Math.PI*r,h=s/2,w=document.createElement('span');w.className='ring';w.innerHTML=`<svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}" role="img" aria-label="${p} procent"><circle cx="${h}" cy="${h}" r="${r}" fill="none" stroke="var(--accent-soft)" stroke-width="5"/><circle cx="${h}" cy="${h}" r="${r}" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" stroke-dasharray="${(c*p/100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${h} ${h})"/><text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" fill="var(--text)" font-size="${s>60?20:11}" font-weight="600">${p}%</text></svg>`;return w;}
+const prog=l=>{const t=l.items.length,d=l.items.filter(i=>i.done).length;return{t,d,pct:t?Math.round(d/t*100):0};};
+function addForm(ph,btn,onAdd){const inp=el('input',{type:'text',class:'keep',placeholder:ph,maxlength:'200'});const go=()=>{const v=inp.value.trim();if(v)onAdd(v);};inp.onkeydown=e=>{if(e.key==='Enter')go();};return el('div',{class:'row'},[inp,el('button',{text:btn,onclick:go})]);}
+
+function welcome(a){
+  a.appendChild(el('h1',{text:'Todo-lister'}));
+  a.appendChild(el('div',{class:'card'},[el('div',{class:'name',text:'Start nye lister'}),el('div',{class:'meta',style:'margin:6px 0 12px',text:'Opretter en privat kode, som du kan dele med familien som et link.'}),el('button',{text:'Kom i gang',onclick:()=>setCode(newCode())})]));
+  const inp=el('input',{type:'text',placeholder:'Indsæt kode eller link'});
+  a.appendChild(el('div',{class:'card'},[el('div',{class:'name',text:'Jeg har en kode'}),el('div',{class:'row',style:'margin-top:10px'},[inp,el('button',{text:'Åbn',onclick:()=>{const c=readCode(inp.value);if(c)setCode(c);else{inp.value='';inp.placeholder='Ugyldig kode';}}})])]));
+}
+function shareCard(){
+  const link=location.origin+location.pathname+'#'+code;
+  const inp=el('input',{type:'text',readonly:'','aria-label':'Delingslink',value:link});inp.onfocus=()=>inp.select();
+  return el('div',{class:'card'},[el('div',{class:'meta',text:'Alle med dette link kan se og ændre listerne. Del det kun med familien.'}),
+    el('div',{class:'row',style:'margin-top:10px'},[inp,el('button',{text:'Kopiér',onclick:async()=>{try{await navigator.clipboard.writeText(link);msg='Link kopieret';}catch(e){inp.select();msg='Markér og kopiér linket';}render();}})]),
+    el('button',{class:'ghost',text:'Skift kode',onclick:()=>{try{localStorage.removeItem(CK);}catch(e){}location.reload();}})]);
+}
+function draw(){
+  const a=document.getElementById('app');a.innerHTML='';
+  if(!code){welcome(a);return;}
+  a.appendChild(el('div',{class:'tb'},[el('span',{class:'meta',text:msg}),el('span',{},[el('button',{class:'ghost',text:'Del',onclick:()=>{showShare=!showShare;render();}}),el('button',{class:'ghost',text:theme==='dark'?'Skift til lys':'Skift til mørk',onclick:toggleTheme})])]));
+  if(showShare)a.appendChild(shareCard());
+  if(current===null){
+    a.appendChild(el('h1',{text:'Mine todo-lister'}));
+    a.appendChild(addForm('Navn på ny liste','Opret',v=>{const l={id:uid(),name:v,items:[],created:Date.now()};lists.unshift(l);put(l);current=l.id;render();}));
+    if(!lists.length){a.appendChild(el('div',{class:'empty',text:'Ingen lister endnu. Opret den første ovenfor.'}));return;}
+    lists.forEach(l=>{const p=prog(l);const c=el('div',{class:'card list-card'},[el('div',{class:'top'},[el('div',{},[el('div',{class:'name',text:l.name}),el('div',{class:'meta',text:`${p.d} af ${p.t} færdige`})]),ring(p.pct,46)])]);c.onclick=()=>{current=l.id;confirmDel=false;render();};a.appendChild(c);});
+    return;
+  }
+  const l=lists.find(x=>x.id===current);
+  if(!l){current=null;draw();return;}
+  const p=prog(l);
+  a.appendChild(el('div',{class:'head'},[el('button',{class:'ghost',text:'← Alle lister',onclick:()=>{current=null;confirmDel=false;render();}}),
+    confirmDel?el('span',{},[el('button',{class:'danger',text:'Ja, slet listen',onclick:()=>{deleteDoc(ref(l.id)).catch(fail);lists=lists.filter(x=>x.id!==l.id);current=null;confirmDel=false;render();}}),el('button',{class:'ghost',text:'Fortryd',onclick:()=>{confirmDel=false;render();}})]):el('button',{class:'danger',text:'Slet liste',onclick:()=>{confirmDel=true;render();}})]));
+  a.appendChild(el('h1',{text:l.name}));
+  a.appendChild(el('div',{class:'card'},[el('div',{class:'top'},[el('div',{},[el('div',{class:'big',text:`${p.d} af ${p.t}`}),el('div',{class:'meta',text:'punkter færdige'})]),ring(p.pct,88)])]));
+  const form=addForm('Nyt punkt','Tilføj',v=>{l.items.push({id:uid(),text:v,done:false});put(l);render();setTimeout(()=>{const i=document.querySelector('.keep');if(i)i.focus();},0);});
+  form.style.marginTop='12px';a.appendChild(form);
+  const box=el('div',{class:'card'});
+  if(!l.items.length)box.appendChild(el('div',{class:'empty',text:'Listen er tom. Tilføj dit første punkt.'}));
+  l.items.forEach(it=>{const cb=el('input',{type:'checkbox'});cb.checked=it.done;cb.onchange=()=>{it.done=cb.checked;put(l);render();};
+    box.appendChild(el('div',{class:'item'+(it.done?' done':'')},[cb,el('span',{text:it.text}),el('button',{class:'ghost','aria-label':'Fjern punkt',text:'✕',onclick:()=>{l.items=l.items.filter(x=>x.id!==it.id);put(l);render();}})]));});
+  a.appendChild(box);
+}
+function render(){const o=document.querySelector('.keep'),v=o?o.value:'',f=!!o&&document.activeElement===o,same=drawnFor===current;draw();drawnFor=current;const n=document.querySelector('.keep');if(n&&same&&v)n.value=v;if(n&&same&&f)n.focus();}
+if(code)start();
+render();
+</script>
+</body>
+</html>

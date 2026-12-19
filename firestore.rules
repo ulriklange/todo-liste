@@ -1,0 +1,16 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Kun todo-appens egen sti. Alt andet i projektet forbliver lukket.
+    match /families/{code}/lists/{listId} {
+      allow read, delete: if code.matches('[a-z0-9]{16,64}');
+      allow create, update: if code.matches('[a-z0-9]{16,64}')
+        && request.resource.data.keys().hasOnly(['name', 'items', 'created'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 200
+        && request.resource.data.items is list
+        && request.resource.data.items.size() <= 500
+        && request.resource.data.created is number;
+    }
+  }
+}
